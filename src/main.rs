@@ -51,7 +51,7 @@ impl ApplicationHandler for App {
         }
 
         let attrs = WindowAttributes::default()
-            .with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)))
+            .with_inner_size(winit::dpi::LogicalSize::new(320.0, 360.0))
             .with_decorations(false)
             .with_transparent(true)
             .with_window_level(WindowLevel::AlwaysOnTop)
