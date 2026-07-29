@@ -5,8 +5,8 @@ use glyphon::{
 
 use crate::gpu::GpuState;
 
-pub const BASE_FONT_SIZE: f32 = 18.0;
-pub const MAX_FONT_SIZE: f32 = 34.0;
+pub const BASE_FONT_SIZE: f32 = 9.0;
+pub const MAX_FONT_SIZE: f32 = 27.0;
 
 pub struct TextEngine {
     pub font_system: FontSystem,

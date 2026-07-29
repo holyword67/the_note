@@ -50,12 +50,38 @@ impl ApplicationHandler for App {
             return;
         }
 
-        let attrs = WindowAttributes::default()
-            .with_inner_size(winit::dpi::LogicalSize::new(320.0, 360.0))
+        // 창 크기 정의
+        let win_width = 320.0;
+        let win_height = 360.0;
+        let logical_size = winit::dpi::LogicalSize::new(win_width, win_height);
+
+        let mut attrs = WindowAttributes::default()
+            .with_inner_size(logical_size)
             .with_decorations(false)
             .with_transparent(true)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_title("독방의 위젯");
+
+        // 1. 주 모니터 정보를 가져와서 동적으로 중앙 위치 계산
+        if let Some(monitor) = event_loop.primary_monitor() {
+            let monitor_size = monitor.size(); // PhysicalSize (실제 픽셀 크기)
+            let scale_factor = monitor.scale_factor(); // 배율 (예: 150%면 1.5)
+
+            // 논리적 크기를 물리적 크기로 변환
+            let physical_win_width = (win_width * scale_factor) as u32;
+            let physical_win_height = (win_height * scale_factor) as u32;
+
+            // 정중앙 좌표 계산 (화면 크기 - 창 크기) / 2
+            let x = monitor_size.width.saturating_sub(physical_win_width) / 2;
+            let y = monitor_size.height.saturating_sub(physical_win_height) / 2;
+
+            attrs = attrs.with_position(winit::dpi::PhysicalPosition::new(x, y));
+        } else {
+            // 2. 모니터 정보를 못 가져온 경우 1920x1080 중앙으로 폴백 (하드코딩)
+            let x = (1920.0 - win_width) / 2.0;
+            let y = (1080.0 - win_height) / 2.0;
+            attrs = attrs.with_position(winit::dpi::LogicalPosition::new(x, y));
+        }
 
         let window = Arc::new(event_loop.create_window(attrs).expect("window 생성 실패"));
         window.set_ime_allowed(true);
