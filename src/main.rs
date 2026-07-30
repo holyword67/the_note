@@ -5,7 +5,8 @@ mod render;
 mod state;
 mod text;
 
-use std::sync::Arc;
+use std::sync::mpsc::{Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
 
 use winit::{
     application::ApplicationHandler,
@@ -15,34 +16,69 @@ use winit::{
     window::{Window, WindowAttributes, WindowId, WindowLevel},
 };
 
+use embed::worker::WorkerMsg;
 use gpu::GpuState;
 use quad::QuadRenderer;
-use state::AppState;
+use state::{AppState, TopBarState};
 use text::TextEngine;
 
 const WINDOW_W: f64 = 320.0;
 const WINDOW_H: f64 = 360.0;
+
+/// 워커 스레드가 메인 이벤트 루프를 깨울 때 쓰는 커스텀 이벤트.
+/// ControlFlow::Wait라 이게 없으면 백그라운드 결과가 나와도 화면이 안 깨어남.
+#[derive(Debug)]
+pub enum UserEvent {
+    WorkerUpdate,
+}
+
 struct App {
     window: Option<Arc<Window>>,
     gpu: Option<GpuState>,
     text: Option<TextEngine>,
     quad: Option<QuadRenderer>,
     state: AppState,
+    shared_committed: Arc<Mutex<Vec<(String, f32)>>>,
+    wake_tx: SyncSender<()>,
+    worker_results: Receiver<WorkerMsg>,
 }
 
 impl App {
-    fn new() -> Self {
-        Self { window: None, gpu: None, text: None, quad: None, state: AppState::new() }
+    fn new(
+        shared_committed: Arc<Mutex<Vec<(String, f32)>>>,
+        wake_tx: SyncSender<()>,
+        worker_results: Receiver<WorkerMsg>,
+    ) -> Self {
+        Self {
+            window: None,
+            gpu: None,
+            text: None,
+            quad: None,
+            state: AppState::new(),
+            shared_committed,
+            wake_tx,
+            worker_results,
+        }
+    }
+
+    /// 커밋 시점에 최신 스냅샷을 워커랑 공유하고, "재계산해줘" 신호를 보냄.
+    /// 채널이 이미 차있으면(워커가 아직 이전 신호 처리 전) 그냥 무시 — 워커는 항상
+    /// 최신 스냅샷을 읽으니까 신호가 중복될 필요가 없음.
+    fn notify_worker(&self) {
+        {
+            let mut guard = self.shared_committed.lock().expect("committed 뮤텍스 poison");
+            *guard = self.state.committed_words.clone();
+        }
+        let _ = self.wake_tx.try_send(());
     }
 }
 
-impl ApplicationHandler for App {
+impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
         }
 
-        // 창 크기 정의
         let win_width = WINDOW_W;
         let win_height = WINDOW_H;
         let logical_size = winit::dpi::LogicalSize::new(win_width, win_height);
@@ -54,22 +90,18 @@ impl ApplicationHandler for App {
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_title("독방의 위젯");
 
-        // 1. 주 모니터 정보를 가져와서 동적으로 중앙 위치 계산
         if let Some(monitor) = event_loop.primary_monitor() {
-            let monitor_size = monitor.size(); // PhysicalSize (실제 픽셀 크기)
-            let scale_factor = monitor.scale_factor(); // 배율 (예: 150%면 1.5)
+            let monitor_size = monitor.size();
+            let scale_factor = monitor.scale_factor();
 
-            // 논리적 크기를 물리적 크기로 변환
             let physical_win_width = (win_width * scale_factor) as u32;
             let physical_win_height = (win_height * scale_factor) as u32;
 
-            // 정중앙 좌표 계산 (화면 크기 - 창 크기) / 2
             let x = monitor_size.width.saturating_sub(physical_win_width) / 2;
             let y = monitor_size.height.saturating_sub(physical_win_height) / 2;
 
             attrs = attrs.with_position(winit::dpi::PhysicalPosition::new(x, y));
         } else {
-            // 2. 모니터 정보를 못 가져온 경우 1920x1080 중앙으로 폴백 (하드코딩)
             let x = (1920.0 - win_width) / 2.0;
             let y = (1080.0 - win_height) / 2.0;
             attrs = attrs.with_position(winit::dpi::LogicalPosition::new(x, y));
@@ -100,7 +132,10 @@ impl ApplicationHandler for App {
                     return;
                 }
                 match event.logical_key {
-                    Key::Named(NamedKey::Enter) => self.state.on_enter(),
+                    Key::Named(NamedKey::Enter) => {
+                        self.state.on_enter();
+                        self.notify_worker();
+                    }
                     Key::Named(NamedKey::Space) => self.state.on_space(),
                     Key::Named(NamedKey::Backspace) => self.state.on_backspace(),
                     Key::Character(ref s) => {
@@ -121,7 +156,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Ime(winit::event::Ime::Commit(text)) => {
-                self.state.preedit.clear(); // 문서상 Commit 직전에 빈 Preedit이 오지만, 방어적으로 한 번 더 비움
+                self.state.preedit.clear();
                 for ch in text.chars() {
                     self.state.on_char(ch);
                 }
@@ -135,18 +170,65 @@ impl ApplicationHandler for App {
                 {
                     render::redraw(gpu, text, quad, &self.state);
                 }
-                // 여기서 request_redraw()를 다시 부르지 않음 — 렌더링은 이제
-                // 실제 입력 이벤트가 있을 때만(각 이벤트 핸들러에서) 트리거됨.
             }
             _ => {}
+        }
+    }
+
+fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: UserEvent) {
+        let mut dirty = false;
+        while let Ok(msg) = self.worker_results.try_recv() {
+            match msg {
+                WorkerMsg::ModelReady => {
+                    eprintln!("[embed] 모델 로드 완료");
+                }
+                WorkerMsg::ModelLoadFailed(err) => {
+                    eprintln!("[embed] 모델 로드 실패: {err}");
+                }
+                WorkerMsg::Recomputed { heat, top_bar } => {
+                    for (word, h) in self.state.committed_words.iter_mut() {
+                        if let Some(new_heat) = heat.get(word) {
+                            *h = *new_heat;
+                        }
+                    }
+
+                    self.state.top_bar = match top_bar {
+                        Some(keywords) => {
+                            let top3: [String; 3] = [
+                                keywords.top3.first().cloned().unwrap_or_default(),
+                                keywords.top3.get(1).cloned().unwrap_or_default(),
+                                keywords.top3.get(2).cloned().unwrap_or_default(),
+                            ];
+                            let inferred: [String; 2] = [
+                                keywords.inferred.first().cloned().unwrap_or_default(),
+                                keywords.inferred.get(1).cloned().unwrap_or_default(),
+                            ];
+                            TopBarState::Ready { top3, inferred }
+                        }
+                        None => TopBarState::Placeholder,
+                    };
+                }
+            }
+            dirty = true;
+        }
+
+        if dirty {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
         }
     }
 }
 
 fn main() {
-    let event_loop = EventLoop::new().expect("event loop 생성 실패");
+    let event_loop = EventLoop::<UserEvent>::with_user_event()
+        .build()
+        .expect("event loop 생성 실패");
     event_loop.set_control_flow(ControlFlow::Wait);
 
-    let mut app = App::new();
+    let proxy = event_loop.create_proxy();
+    let (shared_committed, wake_tx, worker_results) = embed::worker::spawn(proxy);
+
+    let mut app = App::new(shared_committed, wake_tx, worker_results);
     event_loop.run_app(&mut app).expect("이벤트 루프 실패");
 }

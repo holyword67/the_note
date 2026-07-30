@@ -1,6 +1,7 @@
 mod download;
 mod model;
 mod vocab;
+pub mod worker;
 
 use std::collections::HashSet;
 
@@ -61,11 +62,23 @@ impl EmbedEngine {
         let mut sorted: Vec<&(String, f32)> = committed_words.iter().collect();
         sorted.sort_by(|a, b| b.1.total_cmp(&a.1));
 
+        // 같은 단어가 여러 번 커밋되면 heat이 같아서 top3에 중복으로 뽑히던 문제 수정 —
+        // 정렬 순서(heat 높은 순)는 유지한 채 "서로 다른 단어"만 골라 3개 채움.
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut top3: Vec<String> = Vec::new();
+        for (w, _) in &sorted {
+            if seen.insert(w.as_str()) {
+                top3.push(w.clone());
+                if top3.len() == 3 {
+                    break;
+                }
+            }
+        }
+
         anyhow::ensure!(
-            sorted.len() >= 3,
-            "top3 계산을 위해 최소 3개 커밋된 아이템이 필요함"
+            top3.len() == 3,
+            "top3 계산을 위해 최소 3개의 서로 다른 커밋된 단어가 필요함"
         );
-        let top3: Vec<String> = sorted.iter().take(3).map(|(w, _)| w.clone()).collect();
 
         let vectors: Vec<Vec<f32>> = top3
             .iter()

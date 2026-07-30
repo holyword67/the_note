@@ -5,7 +5,7 @@ use glyphon::{
 
 use crate::gpu::GpuState;
 use crate::quad::QuadRenderer;
-use crate::state::AppState;
+use crate::state::{AppState, TopBarState};
 use crate::text::{font_size_from_heat, word_attrs, TextEngine, BASE_FONT_SIZE};
 
 const LINE_GAP: f32 = 8.0;
@@ -63,7 +63,7 @@ pub fn redraw(gpu: &mut GpuState, text: &mut TextEngine, quad: &QuadRenderer, st
 
     let mut front_buffers: Vec<GlyphonBuffer> = Vec::new();
     let mut front_specs: Vec<(usize, f32, f32, TextBounds)> = Vec::new();
-    build_top_bar(text, &mut front_buffers, &mut front_specs, win_w);
+    build_top_bar(text, state, &mut front_buffers, &mut front_specs, win_w);
     build_input_area(text, state, &mut front_buffers, &mut front_specs, win_w, win_h);
     let front_areas: Vec<TextArea> = front_specs
         .iter()
@@ -142,40 +142,12 @@ pub fn redraw(gpu: &mut GpuState, text: &mut TextEngine, quad: &QuadRenderer, st
 
 fn build_top_bar(
     text: &mut TextEngine,
+    state: &AppState,
     buffers: &mut Vec<GlyphonBuffer>,
     area_specs: &mut Vec<(usize, f32, f32, TextBounds)>,
     win_w: f32,
 ) {
     let bounds = TextBounds { left: 0, top: 0, right: win_w as i32, bottom: TOP_BAR_HEIGHT as i32 };
-
-    let top3 = ["오늘", "코드", "커피"];
-    let inferred = ["몰입", "새벽"];
-
-    let mut parts: Vec<&str> = Vec::new();
-    let mut attrs_list: Vec<Attrs> = Vec::new();
-
-    for (i, w) in top3.iter().enumerate() {
-        if i > 0 {
-            parts.push("  ");
-            attrs_list.push(Attrs::new());
-        }
-        parts.push(w);
-        attrs_list.push(word_attrs(0.8));
-    }
-
-    parts.push("   ·   ");
-    attrs_list.push(Attrs::new().family(Family::SansSerif).color(GlyphonColor::rgb(90, 90, 100)));
-
-    for (i, w) in inferred.iter().enumerate() {
-        if i > 0 {
-            parts.push("  ");
-            attrs_list.push(Attrs::new());
-        }
-        parts.push(w);
-        attrs_list.push(
-            Attrs::new().family(Family::SansSerif).color(GlyphonColor::rgb(140, 140, 150)),
-        );
-    }
 
     let metrics = Metrics::new(BASE_FONT_SIZE, BASE_FONT_SIZE * 1.35);
     let mut buffer = GlyphonBuffer::new(&mut text.font_system, metrics);
@@ -183,8 +155,55 @@ fn build_top_bar(
         let mut buf = buffer.borrow_with(&mut text.font_system);
         buf.set_wrap(Wrap::None);
         buf.set_size(Some(win_w - SIDE_MARGIN * 2.0), Some(TOP_BAR_HEIGHT));
-        let spans: Vec<(&str, Attrs)> = parts.into_iter().zip(attrs_list.into_iter()).collect();
-        buf.set_rich_text(spans, &Attrs::new(), Shaping::Advanced, None);
+
+        match &state.top_bar {
+            TopBarState::Placeholder => {
+                buf.set_text(
+                    "모델 로딩 중...",
+                    &Attrs::new()
+                        .family(Family::SansSerif)
+                        .color(GlyphonColor::rgb(120, 120, 130)),
+                    Shaping::Advanced,
+                    None,
+                );
+            }
+            TopBarState::Ready { top3, inferred } => {
+                let mut parts: Vec<&str> = Vec::new();
+                let mut attrs_list: Vec<Attrs> = Vec::new();
+
+                for (i, w) in top3.iter().enumerate() {
+                    if i > 0 {
+                        parts.push("  ");
+                        attrs_list.push(Attrs::new());
+                    }
+                    parts.push(w);
+                    attrs_list.push(word_attrs(0.8));
+                }
+
+                parts.push("   ·   ");
+                attrs_list.push(
+                    Attrs::new().family(Family::SansSerif).color(GlyphonColor::rgb(90, 90, 100)),
+                );
+
+                for (i, w) in inferred.iter().enumerate() {
+                    if i > 0 {
+                        parts.push("  ");
+                        attrs_list.push(Attrs::new());
+                    }
+                    parts.push(w);
+                    attrs_list.push(
+                        Attrs::new()
+                            .family(Family::SansSerif)
+                            .color(GlyphonColor::rgb(140, 140, 150)),
+                    );
+                }
+
+                let spans: Vec<(&str, Attrs)> =
+                    parts.into_iter().zip(attrs_list.into_iter()).collect();
+                buf.set_rich_text(spans, &Attrs::new(), Shaping::Advanced, None);
+            }
+        }
+
         buf.shape_until_scroll(false);
     }
 
@@ -277,7 +296,6 @@ fn build_bottom_lines(
     let full_bounds = TextBounds { left: 0, top: 0, right: win_w as i32, bottom: win_h as i32 };
     let available_width = win_w - SIDE_MARGIN * 2.0;
 
-    // 줄 간격 기준은 전체 커밋된 단어 중 최대 heat로 잡음
     let max_heat = state.committed_words.iter().map(|(_, h)| *h).fold(0.0_f32, f32::max);
     let line_height = font_size_from_heat(max_heat) * 1.35 + LINE_GAP;
 

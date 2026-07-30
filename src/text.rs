@@ -46,10 +46,12 @@ impl TextEngine {
     }
 }
 
-/// count: 이 아이템(스페이스 단위)과 완전히 같은 문자열을 가진 커밋 아이템 개수 (자기 자신 포함, 최소 1)
+/// count: 이 아이템과 코사인 유사도가 임계값(worker.rs의 SIMILARITY_THRESHOLD) 이상인
+/// 커밋 아이템 개수 (자기 자신과의 유사도는 항상 1.0이라 자기 자신 포함, 최소 1).
+/// 문자열 완전일치가 아니라 문맥화 임베딩 유사도 기준으로 바뀜(Phase 2 heat 전환 완료).
 pub fn heat_from_count(count: u32) -> f32 {
-    // 더미 계산 — Phase 2에서 벡터 유사도 가중 합산으로 교체 예정
-    (((count as f32) - 1.0) * 0.25).clamp(0.0, 1.0)
+    // 상한선 없음, 증가폭 0.01: 비슷한 아이템이 쌓일수록 계속 뜨거워지는 쪽으로.
+    ((count as f32) - 1.0).max(0.0) * 0.01
 }
 
 pub fn font_size_from_heat(heat: f32) -> f32 {
