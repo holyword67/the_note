@@ -38,7 +38,6 @@ impl AppState {
 
     pub fn on_space(&mut self) {
         self.input_buffer.push(' ');
-        self.recompute_heat();
     }
 
     pub fn on_enter(&mut self) {

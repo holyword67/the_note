@@ -23,13 +23,7 @@ fn input_box_rect(win_w: f32, win_h: f32) -> (f32, f32, f32, f32) {
     (box_left, box_top, INPUT_BOX_WIDTH, INPUT_BOX_HEIGHT)
 }
 
-pub fn redraw(
-    gpu: &mut GpuState,
-    text: &mut TextEngine,
-    quad: &QuadRenderer,
-    state: &AppState,
-    cursor_visible: bool,
-) {
+pub fn redraw(gpu: &mut GpuState, text: &mut TextEngine, quad: &QuadRenderer, state: &AppState) {
     let (win_w, win_h) = (gpu.config.width as f32, gpu.config.height as f32);
 
     text.viewport.update(
@@ -70,7 +64,7 @@ pub fn redraw(
     let mut front_buffers: Vec<GlyphonBuffer> = Vec::new();
     let mut front_specs: Vec<(usize, f32, f32, TextBounds)> = Vec::new();
     build_top_bar(text, &mut front_buffers, &mut front_specs, win_w);
-    build_input_area(text, state, cursor_visible, &mut front_buffers, &mut front_specs, win_w, win_h);
+    build_input_area(text, state, &mut front_buffers, &mut front_specs, win_w, win_h);
     let front_areas: Vec<TextArea> = front_specs
         .iter()
         .map(|(idx, left, top, bounds)| TextArea {
@@ -203,7 +197,6 @@ fn build_top_bar(
 fn build_input_area(
     text: &mut TextEngine,
     state: &AppState,
-    cursor_visible: bool,
     buffers: &mut Vec<GlyphonBuffer>,
     area_specs: &mut Vec<(usize, f32, f32, TextBounds)>,
     win_w: f32,
@@ -246,28 +239,27 @@ fn build_input_area(
     buffers.push(buffer);
     area_specs.push((idx, text_left, text_top, bounds));
 
-    if cursor_visible {
-        let cursor_x = if text_width <= available {
-            (text_left + text_width).min(box_left + box_w - INPUT_BOX_PADDING)
-        } else {
-            box_left + box_w - INPUT_BOX_PADDING
-        };
-        let mut cursor_buf = GlyphonBuffer::new(&mut text.font_system, metrics);
-        {
-            let mut buf = cursor_buf.borrow_with(&mut text.font_system);
-            buf.set_wrap(Wrap::None);
-            buf.set_text(
-                "|",
-                &Attrs::new().family(Family::SansSerif).color(GlyphonColor::rgb(230, 230, 230)),
-                Shaping::Advanced,
-                None,
-            );
-            buf.shape_until_scroll(false);
-        }
-        let idx = buffers.len();
-        buffers.push(cursor_buf);
-        area_specs.push((idx, cursor_x, text_top, bounds));
+    // 항상 보이는 정적 커서(깜빡임 없음)
+    let cursor_x = if text_width <= available {
+        (text_left + text_width).min(box_left + box_w - INPUT_BOX_PADDING)
+    } else {
+        box_left + box_w - INPUT_BOX_PADDING
+    };
+    let mut cursor_buf = GlyphonBuffer::new(&mut text.font_system, metrics);
+    {
+        let mut buf = cursor_buf.borrow_with(&mut text.font_system);
+        buf.set_wrap(Wrap::None);
+        buf.set_text(
+            "|",
+            &Attrs::new().family(Family::SansSerif).color(GlyphonColor::rgb(230, 230, 230)),
+            Shaping::Advanced,
+            None,
+        );
+        buf.shape_until_scroll(false);
     }
+    let idx = buffers.len();
+    buffers.push(cursor_buf);
+    area_specs.push((idx, cursor_x, text_top, bounds));
 }
 
 fn build_bottom_lines(

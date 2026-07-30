@@ -4,10 +4,7 @@ mod render;
 mod state;
 mod text;
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
 
 use winit::{
     application::ApplicationHandler,
@@ -22,7 +19,6 @@ use quad::QuadRenderer;
 use state::AppState;
 use text::TextEngine;
 
-const CURSOR_BLINK: Duration = Duration::from_millis(500);
 const WINDOW_W: f64 = 320.0;
 const WINDOW_H: f64 = 360.0;
 struct App {
@@ -31,21 +27,11 @@ struct App {
     text: Option<TextEngine>,
     quad: Option<QuadRenderer>,
     state: AppState,
-    cursor_visible: bool,
-    last_blink: Instant,
 }
 
 impl App {
     fn new() -> Self {
-        Self {
-            window: None,
-            gpu: None,
-            text: None,
-            quad: None,
-            state: AppState::new(),
-            cursor_visible: true,
-            last_blink: Instant::now(),
-        }
+        Self { window: None, gpu: None, text: None, quad: None, state: AppState::new() }
     }
 }
 
@@ -143,18 +129,13 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
-                if self.last_blink.elapsed() >= CURSOR_BLINK {
-                    self.cursor_visible = !self.cursor_visible;
-                    self.last_blink = Instant::now();
-                }
                 if let (Some(gpu), Some(text), Some(quad)) =
                     (&mut self.gpu, &mut self.text, &self.quad)
                 {
-                    render::redraw(gpu, text, quad, &self.state, self.cursor_visible);
+                    render::redraw(gpu, text, quad, &self.state);
                 }
-                if let Some(window) = &self.window {
-                    window.request_redraw();
-                }
+                // 여기서 request_redraw()를 다시 부르지 않음 — 렌더링은 이제
+                // 실제 입력 이벤트가 있을 때만(각 이벤트 핸들러에서) 트리거됨.
             }
             _ => {}
         }
@@ -163,7 +144,7 @@ impl ApplicationHandler for App {
 
 fn main() {
     let event_loop = EventLoop::new().expect("event loop 생성 실패");
-    event_loop.set_control_flow(ControlFlow::Poll);
+    event_loop.set_control_flow(ControlFlow::Wait);
 
     let mut app = App::new();
     event_loop.run_app(&mut app).expect("이벤트 루프 실패");
