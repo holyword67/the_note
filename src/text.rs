@@ -14,7 +14,11 @@ pub struct TextEngine {
     pub _cache: Cache,
     pub viewport: Viewport,
     pub atlas: TextAtlas,
-    pub renderer: TextRenderer,
+    // 레이어 분리용: 하단 흐르는 텍스트(뒤)와 입력창 텍스트(앞)를 각자 다른 TextRenderer로
+    // 그려서, 그 사이에 quad(입력창 배경)를 끼워넣을 수 있게 함.
+    // 그리기 순서: renderer_back -> quad -> renderer_front (뒤에서 앞으로)
+    pub renderer_back: TextRenderer,
+    pub renderer_front: TextRenderer,
 }
 
 impl TextEngine {
@@ -23,12 +27,22 @@ impl TextEngine {
         let swash_cache = SwashCache::new();
         let cache = Cache::new(&gpu.device);
         let viewport = Viewport::new(&gpu.device, &cache);
-        // atlas를 먼저 완성한 뒤 그 &mut 참조로 renderer를 만듦 (순서 중요)
+        // atlas를 먼저 완성한 뒤 그 &mut 참조로 renderer들을 만듦 (순서 중요)
         let mut atlas = TextAtlas::new(&gpu.device, &gpu.queue, &cache, gpu.config.format);
-        let renderer =
+        let renderer_back =
+            TextRenderer::new(&mut atlas, &gpu.device, wgpu::MultisampleState::default(), None);
+        let renderer_front =
             TextRenderer::new(&mut atlas, &gpu.device, wgpu::MultisampleState::default(), None);
 
-        Self { font_system, swash_cache, _cache: cache, viewport, atlas, renderer }
+        Self {
+            font_system,
+            swash_cache,
+            _cache: cache,
+            viewport,
+            atlas,
+            renderer_back,
+            renderer_front,
+        }
     }
 }
 

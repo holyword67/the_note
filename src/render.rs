@@ -14,7 +14,7 @@ const INPUT_BOX_HEIGHT: f32 = (crate::WINDOW_H / 18.0) as f32; // 20.0
 const INPUT_BOX_PADDING: f32 = 10.0;
 const BOTTOM_MARGIN: f32 = 16.0;
 const SIDE_MARGIN: f32 = 16.0;
-const INPUT_BOX_COLOR: [f32; 4] = [0.01, 0.01, 0.015, 0.97];
+const INPUT_BOX_COLOR: [f32; 4] = [0.01, 0.01, 0.015, 0.99];
 
 /// 입력창 사각형 (left, top, width, height) — quad 배경과 텍스트 배치가 같은 좌표를 써야 함
 fn input_box_rect(win_w: f32, win_h: f32) -> (f32, f32, f32, f32) {
@@ -40,16 +40,14 @@ pub fn redraw(
     let (box_left, box_top, box_w, box_h) = input_box_rect(win_w, win_h);
     quad.update_rect(&gpu.queue, win_w, win_h, box_left, box_top, box_w, box_h, INPUT_BOX_COLOR);
 
-    let mut buffers: Vec<GlyphonBuffer> = Vec::new();
-    let mut area_specs: Vec<(usize, f32, f32, TextBounds)> = Vec::new();
-
-    build_input_area(text, state, cursor_visible, &mut buffers, &mut area_specs, win_w, win_h);
-    build_bottom_lines(text, state, &mut buffers, &mut area_specs, win_w, win_h);
-
-    let text_areas: Vec<TextArea> = area_specs
+    // --- 뒤 레이어: 하단 흐르는 텍스트 (먼저 prepare, 나중에 제일 먼저 그려짐) ---
+    let mut back_buffers: Vec<GlyphonBuffer> = Vec::new();
+    let mut back_specs: Vec<(usize, f32, f32, TextBounds)> = Vec::new();
+    build_bottom_lines(text, state, &mut back_buffers, &mut back_specs, win_w, win_h);
+    let back_areas: Vec<TextArea> = back_specs
         .iter()
         .map(|(idx, left, top, bounds)| TextArea {
-            buffer: &buffers[*idx],
+            buffer: &back_buffers[*idx],
             left: *left,
             top: *top,
             scale: 1.0,
@@ -58,18 +56,45 @@ pub fn redraw(
             custom_glyphs: &[],
         })
         .collect();
-
-    text.renderer
+    text.renderer_back
         .prepare(
             &gpu.device,
             &gpu.queue,
             &mut text.font_system,
             &mut text.atlas,
             &text.viewport,
-            text_areas,
+            back_areas,
             &mut text.swash_cache,
         )
-        .expect("text prepare 실패");
+        .expect("bottom text prepare 실패");
+
+    // --- 앞 레이어: 입력창 텍스트 (별도 buffer라 뒤 레이어랑 안 섞임) ---
+    let mut front_buffers: Vec<GlyphonBuffer> = Vec::new();
+    let mut front_specs: Vec<(usize, f32, f32, TextBounds)> = Vec::new();
+    build_input_area(text, state, cursor_visible, &mut front_buffers, &mut front_specs, win_w, win_h);
+    let front_areas: Vec<TextArea> = front_specs
+        .iter()
+        .map(|(idx, left, top, bounds)| TextArea {
+            buffer: &front_buffers[*idx],
+            left: *left,
+            top: *top,
+            scale: 1.0,
+            bounds: *bounds,
+            default_color: GlyphonColor::rgb(230, 230, 230),
+            custom_glyphs: &[],
+        })
+        .collect();
+    text.renderer_front
+        .prepare(
+            &gpu.device,
+            &gpu.queue,
+            &mut text.font_system,
+            &mut text.atlas,
+            &text.viewport,
+            front_areas,
+            &mut text.swash_cache,
+        )
+        .expect("input text prepare 실패");
 
     let frame = match gpu.surface.get_current_texture() {
         wgpu::CurrentSurfaceTexture::Success(f) => f,
@@ -105,12 +130,16 @@ pub fn redraw(
             multiview_mask: None,
         });
 
-        // 입력창 배경(quad)을 먼저 그리고, 그 위에 텍스트를 올림
+        // 그리기 순서: 하단 텍스트(맨 뒤) -> 입력창 배경 quad -> 입력창 텍스트(맨 앞)
+        text.renderer_back
+            .render(&text.atlas, &text.viewport, &mut pass)
+            .expect("bottom text render 실패");
+
         quad.render(&mut pass);
 
-        text.renderer
+        text.renderer_front
             .render(&text.atlas, &text.viewport, &mut pass)
-            .expect("text render 실패");
+            .expect("input text render 실패");
     }
 
     gpu.queue.submit(Some(encoder.finish()));
@@ -204,8 +233,6 @@ fn build_bottom_lines(
     let full_bounds = TextBounds { left: 0, top: 0, right: win_w as i32, bottom: win_h as i32 };
     let available_width = win_w - SIDE_MARGIN * 2.0;
 
-    // 줄 간격 기준은 전체 커밋된 "글자" 중 최대 heat로 잡음 (단어가 아니라 글자 단위로
-    // heat이 갈리니, 여긴 줄 간격이 겹치지 않을 정도만 보장하면 됨)
     let max_heat = state
         .committed_words
         .iter()
@@ -214,8 +241,6 @@ fn build_bottom_lines(
         .fold(0.0_f32, f32::max);
     let line_height = font_size_from_heat(max_heat) * 1.35 + LINE_GAP;
 
-    // 단어 단위가 아니라 "글자" 단위로 span을 쪼갬 — 같은 단어 안에서도 글자마다
-    // heat이 다를 수 있기 때문 (부분 매칭 강조의 핵심)
     let mut parts: Vec<String> = Vec::new();
     let mut heats_flat: Vec<Option<f32>> = Vec::new(); // None = 단어 사이 공백(기본 스타일)
 
