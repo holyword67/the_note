@@ -204,26 +204,39 @@ fn build_bottom_lines(
     let full_bounds = TextBounds { left: 0, top: 0, right: win_w as i32, bottom: win_h as i32 };
     let available_width = win_w - SIDE_MARGIN * 2.0;
 
-    let max_heat = state.committed_words.iter().map(|(_, h)| *h).fold(0.0_f32, f32::max);
+    // 줄 간격 기준은 전체 커밋된 "글자" 중 최대 heat로 잡음 (단어가 아니라 글자 단위로
+    // heat이 갈리니, 여긴 줄 간격이 겹치지 않을 정도만 보장하면 됨)
+    let max_heat = state
+        .committed_words
+        .iter()
+        .flat_map(|(_, heats)| heats.iter())
+        .copied()
+        .fold(0.0_f32, f32::max);
     let line_height = font_size_from_heat(max_heat) * 1.35 + LINE_GAP;
 
+    // 단어 단위가 아니라 "글자" 단위로 span을 쪼갬 — 같은 단어 안에서도 글자마다
+    // heat이 다를 수 있기 때문 (부분 매칭 강조의 핵심)
     let mut parts: Vec<String> = Vec::new();
-    for (i, (word, _)) in state.committed_words.iter().enumerate() {
+    let mut heats_flat: Vec<Option<f32>> = Vec::new(); // None = 단어 사이 공백(기본 스타일)
+
+    for (i, (word, heats)) in state.committed_words.iter().enumerate() {
         if i > 0 {
             parts.push(" ".to_string());
+            heats_flat.push(None);
         }
-        parts.push(word.clone());
+        for (ch, heat) in word.chars().zip(heats.iter()) {
+            parts.push(ch.to_string());
+            heats_flat.push(Some(*heat));
+        }
     }
 
-    let mut attrs_list: Vec<Attrs> = Vec::new();
-    let mut word_iter = state.committed_words.iter();
-    for (i, part) in parts.iter().enumerate() {
-        if part == " " && i > 0 {
-            attrs_list.push(Attrs::new());
-        } else if let Some((_, heat)) = word_iter.next() {
-            attrs_list.push(word_attrs(*heat));
-        }
-    }
+    let attrs_list: Vec<Attrs> = heats_flat
+        .iter()
+        .map(|h| match h {
+            Some(heat) => word_attrs(*heat),
+            None => Attrs::new(),
+        })
+        .collect();
 
     let metrics = Metrics::new(BASE_FONT_SIZE, line_height);
     let mut buffer = GlyphonBuffer::new(&mut text.font_system, metrics);

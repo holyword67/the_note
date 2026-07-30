@@ -32,6 +32,7 @@ impl TextEngine {
     }
 }
 
+/// count: 이 글자를 포함한 서로 다른 커밋 아이템 개수 (자기 자신 포함, 최소 1)
 pub fn heat_from_count(count: u32) -> f32 {
     // 더미 계산 — Phase 2에서 벡터 유사도 가중 합산으로 교체 예정
     (((count as f32) - 1.0) * 0.25).clamp(0.0, 1.0)
