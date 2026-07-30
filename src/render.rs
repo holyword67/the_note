@@ -17,7 +17,6 @@ const SIDE_MARGIN: f32 = 16.0;
 const INPUT_BOX_COLOR: [f32; 4] = [0.01, 0.01, 0.015, 0.99];
 const TOP_BAR_HEIGHT: f32 = (crate::WINDOW_H / 8.0) as f32; // 45.0
 
-/// 입력창 사각형 (left, top, width, height) — quad 배경과 텍스트 배치가 같은 좌표를 써야 함
 fn input_box_rect(win_w: f32, win_h: f32) -> (f32, f32, f32, f32) {
     let box_left = (win_w - INPUT_BOX_WIDTH) / 2.0;
     let box_top = (win_h - INPUT_BOX_HEIGHT) / 2.0;
@@ -41,7 +40,6 @@ pub fn redraw(
     let (box_left, box_top, box_w, box_h) = input_box_rect(win_w, win_h);
     quad.update_rect(&gpu.queue, win_w, win_h, box_left, box_top, box_w, box_h, INPUT_BOX_COLOR);
 
-    // --- 뒤 레이어: 하단 흐르는 텍스트 (먼저 prepare, 나중에 제일 먼저 그려짐) ---
     let mut back_buffers: Vec<GlyphonBuffer> = Vec::new();
     let mut back_specs: Vec<(usize, f32, f32, TextBounds)> = Vec::new();
     build_bottom_lines(text, state, &mut back_buffers, &mut back_specs, win_w, win_h);
@@ -69,7 +67,6 @@ pub fn redraw(
         )
         .expect("bottom text prepare 실패");
 
-    // --- 앞 레이어: 입력창 텍스트 (별도 buffer라 뒤 레이어랑 안 섞임) ---
     let mut front_buffers: Vec<GlyphonBuffer> = Vec::new();
     let mut front_specs: Vec<(usize, f32, f32, TextBounds)> = Vec::new();
     build_top_bar(text, &mut front_buffers, &mut front_specs, win_w);
@@ -132,7 +129,6 @@ pub fn redraw(
             multiview_mask: None,
         });
 
-        // 그리기 순서: 하단 텍스트(맨 뒤) -> 입력창 배경 quad -> 입력창 텍스트(맨 앞)
         text.renderer_back
             .render(&text.atlas, &text.viewport, &mut pass)
             .expect("bottom text render 실패");
@@ -150,8 +146,6 @@ pub fn redraw(
     text.atlas.trim();
 }
 
-/// 상단 키워드 바 — 지금은 레이아웃 확인용 더미.
-/// Phase 2에서 top3(실측 빈도) + 2(임베딩 추론)로 교체 예정.
 fn build_top_bar(
     text: &mut TextEngine,
     buffers: &mut Vec<GlyphonBuffer>,
@@ -172,7 +166,7 @@ fn build_top_bar(
             attrs_list.push(Attrs::new());
         }
         parts.push(w);
-        attrs_list.push(word_attrs(0.8)); // 실측 top3: 밝게
+        attrs_list.push(word_attrs(0.8));
     }
 
     parts.push("   ·   ");
@@ -186,7 +180,7 @@ fn build_top_bar(
         parts.push(w);
         attrs_list.push(
             Attrs::new().family(Family::SansSerif).color(GlyphonColor::rgb(140, 140, 150)),
-        ); // 추론 2개: top3보다 어둡게 구분
+        );
     }
 
     let metrics = Metrics::new(BASE_FONT_SIZE, BASE_FONT_SIZE * 1.35);
@@ -197,7 +191,7 @@ fn build_top_bar(
         buf.set_size(Some(win_w - SIDE_MARGIN * 2.0), Some(TOP_BAR_HEIGHT));
         let spans: Vec<(&str, Attrs)> = parts.into_iter().zip(attrs_list.into_iter()).collect();
         buf.set_rich_text(spans, &Attrs::new(), Shaping::Advanced, None);
-        buf.shape_until_scroll(false); // set_rich_text는 셰이핑을 자동으로 안 해줌 — 명시적으로 필요
+        buf.shape_until_scroll(false);
     }
 
     let text_top = (TOP_BAR_HEIGHT - BASE_FONT_SIZE * 1.35) / 2.0;
@@ -268,7 +262,7 @@ fn build_input_area(
                 Shaping::Advanced,
                 None,
             );
-            buf.shape_until_scroll(false); // TextArea는 &Buffer만 받으므로, 여기서 미리 셰이핑 끝내야 함
+            buf.shape_until_scroll(false);
         }
         let idx = buffers.len();
         buffers.push(cursor_buf);
@@ -291,35 +285,27 @@ fn build_bottom_lines(
     let full_bounds = TextBounds { left: 0, top: 0, right: win_w as i32, bottom: win_h as i32 };
     let available_width = win_w - SIDE_MARGIN * 2.0;
 
-    let max_heat = state
-        .committed_words
-        .iter()
-        .flat_map(|(_, heats)| heats.iter())
-        .copied()
-        .fold(0.0_f32, f32::max);
+    // 줄 간격 기준은 전체 커밋된 단어 중 최대 heat로 잡음
+    let max_heat = state.committed_words.iter().map(|(_, h)| *h).fold(0.0_f32, f32::max);
     let line_height = font_size_from_heat(max_heat) * 1.35 + LINE_GAP;
 
     let mut parts: Vec<String> = Vec::new();
-    let mut heats_flat: Vec<Option<f32>> = Vec::new(); // None = 단어 사이 공백(기본 스타일)
-
-    for (i, (word, heats)) in state.committed_words.iter().enumerate() {
+    for (i, (word, _)) in state.committed_words.iter().enumerate() {
         if i > 0 {
             parts.push(" ".to_string());
-            heats_flat.push(None);
         }
-        for (ch, heat) in word.chars().zip(heats.iter()) {
-            parts.push(ch.to_string());
-            heats_flat.push(Some(*heat));
-        }
+        parts.push(word.clone());
     }
 
-    let attrs_list: Vec<Attrs> = heats_flat
-        .iter()
-        .map(|h| match h {
-            Some(heat) => word_attrs(*heat),
-            None => Attrs::new(),
-        })
-        .collect();
+    let mut attrs_list: Vec<Attrs> = Vec::new();
+    let mut word_iter = state.committed_words.iter();
+    for (i, part) in parts.iter().enumerate() {
+        if part == " " && i > 0 {
+            attrs_list.push(Attrs::new());
+        } else if let Some((_, heat)) = word_iter.next() {
+            attrs_list.push(word_attrs(*heat));
+        }
+    }
 
     let metrics = Metrics::new(BASE_FONT_SIZE, line_height);
     let mut buffer = GlyphonBuffer::new(&mut text.font_system, metrics);
