@@ -1,4 +1,5 @@
 mod gpu;
+mod quad;
 mod render;
 mod state;
 mod text;
@@ -17,17 +18,18 @@ use winit::{
 };
 
 use gpu::GpuState;
+use quad::QuadRenderer;
 use state::AppState;
 use text::TextEngine;
 
 const CURSOR_BLINK: Duration = Duration::from_millis(500);
 const WINDOW_W: f64 = 320.0;
 const WINDOW_H: f64 = 360.0;
-
 struct App {
     window: Option<Arc<Window>>,
     gpu: Option<GpuState>,
     text: Option<TextEngine>,
+    quad: Option<QuadRenderer>,
     state: AppState,
     cursor_visible: bool,
     last_blink: Instant,
@@ -39,6 +41,7 @@ impl App {
             window: None,
             gpu: None,
             text: None,
+            quad: None,
             state: AppState::new(),
             cursor_visible: true,
             last_blink: Instant::now(),
@@ -89,9 +92,11 @@ impl ApplicationHandler for App {
         window.set_ime_allowed(true);
         let gpu = GpuState::new(window.clone());
         let text = TextEngine::new(&gpu);
+        let quad = QuadRenderer::new(&gpu);
 
         self.gpu = Some(gpu);
         self.text = Some(text);
+        self.quad = Some(quad);
         self.window = Some(window);
     }
 
@@ -142,8 +147,10 @@ impl ApplicationHandler for App {
                     self.cursor_visible = !self.cursor_visible;
                     self.last_blink = Instant::now();
                 }
-                if let (Some(gpu), Some(text)) = (&mut self.gpu, &mut self.text) {
-                    render::redraw(gpu, text, &self.state, self.cursor_visible);
+                if let (Some(gpu), Some(text), Some(quad)) =
+                    (&mut self.gpu, &mut self.text, &self.quad)
+                {
+                    render::redraw(gpu, text, quad, &self.state, self.cursor_visible);
                 }
                 if let Some(window) = &self.window {
                     window.request_redraw();

@@ -4,23 +4,41 @@ use glyphon::{
 };
 
 use crate::gpu::GpuState;
+use crate::quad::QuadRenderer;
 use crate::state::AppState;
 use crate::text::{font_size_from_heat, word_attrs, TextEngine, BASE_FONT_SIZE};
 
 const LINE_GAP: f32 = 8.0;
-const INPUT_BOX_WIDTH: f32 = (crate::WINDOW_W * 0.6) as f32;
-const INPUT_BOX_HEIGHT: f32 = (crate::WINDOW_H / 36.0) as f32;
+const INPUT_BOX_WIDTH: f32 = (crate::WINDOW_W * 0.6) as f32;   // 192.0
+const INPUT_BOX_HEIGHT: f32 = (crate::WINDOW_H / 18.0) as f32; // 20.0
 const INPUT_BOX_PADDING: f32 = 10.0;
 const BOTTOM_MARGIN: f32 = 16.0;
 const SIDE_MARGIN: f32 = 16.0;
+const INPUT_BOX_COLOR: [f32; 4] = [0.01, 0.01, 0.015, 0.97];
 
-pub fn redraw(gpu: &mut GpuState, text: &mut TextEngine, state: &AppState, cursor_visible: bool) {
+/// 입력창 사각형 (left, top, width, height) — quad 배경과 텍스트 배치가 같은 좌표를 써야 함
+fn input_box_rect(win_w: f32, win_h: f32) -> (f32, f32, f32, f32) {
+    let box_left = (win_w - INPUT_BOX_WIDTH) / 2.0;
+    let box_top = (win_h - INPUT_BOX_HEIGHT) / 2.0;
+    (box_left, box_top, INPUT_BOX_WIDTH, INPUT_BOX_HEIGHT)
+}
+
+pub fn redraw(
+    gpu: &mut GpuState,
+    text: &mut TextEngine,
+    quad: &QuadRenderer,
+    state: &AppState,
+    cursor_visible: bool,
+) {
     let (win_w, win_h) = (gpu.config.width as f32, gpu.config.height as f32);
 
     text.viewport.update(
         &gpu.queue,
         Resolution { width: gpu.config.width, height: gpu.config.height },
     );
+
+    let (box_left, box_top, box_w, box_h) = input_box_rect(win_w, win_h);
+    quad.update_rect(&gpu.queue, win_w, win_h, box_left, box_top, box_w, box_h, INPUT_BOX_COLOR);
 
     let mut buffers: Vec<GlyphonBuffer> = Vec::new();
     let mut area_specs: Vec<(usize, f32, f32, TextBounds)> = Vec::new();
@@ -87,6 +105,9 @@ pub fn redraw(gpu: &mut GpuState, text: &mut TextEngine, state: &AppState, curso
             multiview_mask: None,
         });
 
+        // 입력창 배경(quad)을 먼저 그리고, 그 위에 텍스트를 올림
+        quad.render(&mut pass);
+
         text.renderer
             .render(&text.atlas, &text.viewport, &mut pass)
             .expect("text render 실패");
@@ -107,14 +128,13 @@ fn build_input_area(
     win_w: f32,
     win_h: f32,
 ) {
-    let box_left = (win_w - INPUT_BOX_WIDTH) / 2.0;
-    let box_top = (win_h - INPUT_BOX_HEIGHT) / 2.0;
-    let available = INPUT_BOX_WIDTH - INPUT_BOX_PADDING * 2.0;
+    let (box_left, box_top, box_w, box_h) = input_box_rect(win_w, win_h);
+    let available = box_w - INPUT_BOX_PADDING * 2.0;
     let bounds = TextBounds {
         left: box_left as i32,
         top: box_top as i32,
-        right: (box_left + INPUT_BOX_WIDTH) as i32,
-        bottom: (box_top + INPUT_BOX_HEIGHT) as i32,
+        right: (box_left + box_w) as i32,
+        bottom: (box_top + box_h) as i32,
     };
 
     let metrics = Metrics::new(BASE_FONT_SIZE, BASE_FONT_SIZE * 1.35);
@@ -123,7 +143,7 @@ fn build_input_area(
     {
         let mut buf = buffer.borrow_with(&mut text.font_system);
         buf.set_wrap(Wrap::None);
-        buf.set_size(Some(4096.0), Some(INPUT_BOX_HEIGHT));
+        buf.set_size(Some(4096.0), Some(box_h));
         let display = state.display_text();
         buf.set_text(
             &display,
@@ -139,7 +159,7 @@ fn build_input_area(
     } else {
         box_left + INPUT_BOX_PADDING - (text_width - available)
     };
-    let text_top = box_top + (INPUT_BOX_HEIGHT - BASE_FONT_SIZE * 1.35) / 2.0;
+    let text_top = box_top + (box_h - BASE_FONT_SIZE * 1.35) / 2.0;
 
     let idx = buffers.len();
     buffers.push(buffer);
@@ -147,9 +167,9 @@ fn build_input_area(
 
     if cursor_visible {
         let cursor_x = if text_width <= available {
-            (text_left + text_width).min(box_left + INPUT_BOX_WIDTH - INPUT_BOX_PADDING)
+            (text_left + text_width).min(box_left + box_w - INPUT_BOX_PADDING)
         } else {
-            box_left + INPUT_BOX_WIDTH - INPUT_BOX_PADDING
+            box_left + box_w - INPUT_BOX_PADDING
         };
         let mut cursor_buf = GlyphonBuffer::new(&mut text.font_system, metrics);
         {
@@ -184,8 +204,6 @@ fn build_bottom_lines(
     let full_bounds = TextBounds { left: 0, top: 0, right: win_w as i32, bottom: win_h as i32 };
     let available_width = win_w - SIDE_MARGIN * 2.0;
 
-    // 줄 간격 기준은 전체 커밋된 단어 중 최대 heat로 잡음 (단순화 — 개별 단어 크기는
-    // rich_text span에서 따로 적용되니, 여긴 "줄 간격이 너무 좁아 겹치지 않을 정도"만 보장)
     let max_heat = state.committed_words.iter().map(|(_, h)| *h).fold(0.0_f32, f32::max);
     let line_height = font_size_from_heat(max_heat) * 1.35 + LINE_GAP;
 
