@@ -35,10 +35,12 @@ struct QuadVertex {
     color: [f32; 4],
 }
 
-/// 각진 사각형(quad) 하나를 채우는 최소 렌더러. 지금은 입력창 배경 전용.
+/// 각진 사각형(quad) 두 개(입력창 배경 + 상단바 배경)를 채우는 렌더러.
+/// 파이프라인/셰이더는 공유하고, vertex buffer만 두 개 따로 둠.
 pub struct QuadRenderer {
     pipeline: wgpu::RenderPipeline,
-    vertex_buffer: wgpu::Buffer,
+    input_box_buffer: wgpu::Buffer,
+    top_bar_buffer: wgpu::Buffer,
 }
 
 impl QuadRenderer {
@@ -98,20 +100,23 @@ impl QuadRenderer {
             cache: None,
         });
 
-        // 초기값 — 실제 좌표/색은 매 프레임 update_rect()에서 다시 씀
         let initial = [QuadVertex { position: [0.0, 0.0], color: [0.0, 0.0, 0.0, 0.0] }; 6];
-        let vertex_buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("quad vertex buffer"),
+        let input_box_buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("input box quad vertex buffer"),
+            contents: bytemuck::cast_slice(&initial),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        });
+        let top_bar_buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("top bar quad vertex buffer"),
             contents: bytemuck::cast_slice(&initial),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
 
-        Self { pipeline, vertex_buffer }
+        Self { pipeline, input_box_buffer, top_bar_buffer }
     }
 
-    /// 픽셀 좌표(left, top, width, height) 사각형을 NDC로 변환해 vertex buffer 갱신
-    pub fn update_rect(
-        &self,
+    fn write_rect(
+        buffer: &wgpu::Buffer,
         queue: &wgpu::Queue,
         win_w: f32,
         win_h: f32,
@@ -139,12 +144,44 @@ impl QuadRenderer {
             QuadVertex { position: [x1, y0], color },
         ];
 
-        queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
+        queue.write_buffer(buffer, 0, bytemuck::cast_slice(&vertices));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_input_box_rect(
+        &self,
+        queue: &wgpu::Queue,
+        win_w: f32,
+        win_h: f32,
+        left: f32,
+        top: f32,
+        width: f32,
+        height: f32,
+        color: [f32; 4],
+    ) {
+        Self::write_rect(&self.input_box_buffer, queue, win_w, win_h, left, top, width, height, color);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_top_bar_rect(
+        &self,
+        queue: &wgpu::Queue,
+        win_w: f32,
+        win_h: f32,
+        left: f32,
+        top: f32,
+        width: f32,
+        height: f32,
+        color: [f32; 4],
+    ) {
+        Self::write_rect(&self.top_bar_buffer, queue, win_w, win_h, left, top, width, height, color);
     }
 
     pub fn render(&self, pass: &mut wgpu::RenderPass) {
         pass.set_pipeline(&self.pipeline);
-        pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+        pass.set_vertex_buffer(0, self.top_bar_buffer.slice(..));
+        pass.draw(0..6, 0..1);
+        pass.set_vertex_buffer(0, self.input_box_buffer.slice(..));
         pass.draw(0..6, 0..1);
     }
 }

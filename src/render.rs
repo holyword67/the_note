@@ -6,7 +6,7 @@ use glyphon::{
 use crate::gpu::GpuState;
 use crate::quad::QuadRenderer;
 use crate::state::{AppState, TopBarState};
-use crate::text::{font_size_from_heat, word_attrs, TextEngine, BASE_FONT_SIZE};
+use crate::text::{word_attrs, TextEngine, BASE_FONT_SIZE};
 
 const LINE_GAP: f32 = 8.0;
 const INPUT_BOX_WIDTH: f32 = (crate::WINDOW_W * 0.6) as f32;   // 192.0
@@ -16,6 +16,7 @@ const BOTTOM_MARGIN: f32 = 16.0;
 const SIDE_MARGIN: f32 = 16.0;
 const INPUT_BOX_COLOR: [f32; 4] = [0.01, 0.01, 0.015, 0.99];
 const TOP_BAR_HEIGHT: f32 = (crate::WINDOW_H / 8.0) as f32; // 45.0
+const TOP_BAR_BOX_HEIGHT: f32 = 28.0;
 
 fn input_box_rect(win_w: f32, win_h: f32) -> (f32, f32, f32, f32) {
     let box_left = (win_w - INPUT_BOX_WIDTH) / 2.0;
@@ -32,7 +33,20 @@ pub fn redraw(gpu: &mut GpuState, text: &mut TextEngine, quad: &QuadRenderer, st
     );
 
     let (box_left, box_top, box_w, box_h) = input_box_rect(win_w, win_h);
-    quad.update_rect(&gpu.queue, win_w, win_h, box_left, box_top, box_w, box_h, INPUT_BOX_COLOR);
+    quad.update_input_box_rect(&gpu.queue, win_w, win_h, box_left, box_top, box_w, box_h, INPUT_BOX_COLOR);
+
+    // 배경 사각형만 TOP_BAR_HEIGHT보다 얇게, 그 행 안에서 세로 중앙 정렬.
+    let top_bar_box_top = (TOP_BAR_HEIGHT - TOP_BAR_BOX_HEIGHT) / 2.0;
+    quad.update_top_bar_rect(
+        &gpu.queue,
+        win_w,
+        win_h,
+        0.0,
+        top_bar_box_top,
+        win_w,
+        TOP_BAR_BOX_HEIGHT,
+        INPUT_BOX_COLOR,
+    );
 
     let mut back_buffers: Vec<GlyphonBuffer> = Vec::new();
     let mut back_specs: Vec<(usize, f32, f32, TextBounds)> = Vec::new();
@@ -296,8 +310,8 @@ fn build_bottom_lines(
     let full_bounds = TextBounds { left: 0, top: 0, right: win_w as i32, bottom: win_h as i32 };
     let available_width = win_w - SIDE_MARGIN * 2.0;
 
-    let max_heat = state.committed_words.iter().map(|(_, h)| *h).fold(0.0_f32, f32::max);
-    let line_height = font_size_from_heat(max_heat) * 1.35 + LINE_GAP;
+    // heat이 더 이상 크기에 영향 안 줘서(굵기/밝기만) 줄높이는 항상 고정값.
+    let line_height = BASE_FONT_SIZE * 1.35 + LINE_GAP;
 
     let mut parts: Vec<String> = Vec::new();
     for (i, (word, _)) in state.committed_words.iter().enumerate() {
