@@ -23,8 +23,5 @@ tray-icon = "0.24.2"
 wgpu = "30.0.0"
 winit = "0.30.13"
 
-[features]
-cuda = ["candle-core/cuda", "candle-nn/cuda", "candle-transformers/cuda"]
-
 [profile.release]
 opt-level = 3

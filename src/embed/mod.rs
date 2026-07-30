@@ -30,8 +30,8 @@ pub struct EmbedEngine {
 
 impl EmbedEngine {
     pub fn load() -> Result<Self> {
-        let device = Device::cuda_if_available(0)?;
-        eprintln!("[embed] device: {:?}", device);
+        // GPU 경로 폐기 확정 (CUDA 13.x 빌드 취약성 + 이 워크로드 특성상 이득 없음) — CPU 고정.
+        let device = Device::Cpu;
 
         let files = download::fetch()?;
 
