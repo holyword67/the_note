@@ -1,3 +1,4 @@
+mod embed;
 mod gpu;
 mod quad;
 mod render;
