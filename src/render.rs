@@ -15,6 +15,7 @@ const INPUT_BOX_PADDING: f32 = 10.0;
 const BOTTOM_MARGIN: f32 = 16.0;
 const SIDE_MARGIN: f32 = 16.0;
 const INPUT_BOX_COLOR: [f32; 4] = [0.01, 0.01, 0.015, 0.99];
+const TOP_BAR_HEIGHT: f32 = (crate::WINDOW_H / 8.0) as f32; // 45.0
 
 /// 입력창 사각형 (left, top, width, height) — quad 배경과 텍스트 배치가 같은 좌표를 써야 함
 fn input_box_rect(win_w: f32, win_h: f32) -> (f32, f32, f32, f32) {
@@ -71,6 +72,7 @@ pub fn redraw(
     // --- 앞 레이어: 입력창 텍스트 (별도 buffer라 뒤 레이어랑 안 섞임) ---
     let mut front_buffers: Vec<GlyphonBuffer> = Vec::new();
     let mut front_specs: Vec<(usize, f32, f32, TextBounds)> = Vec::new();
+    build_top_bar(text, &mut front_buffers, &mut front_specs, win_w);
     build_input_area(text, state, cursor_visible, &mut front_buffers, &mut front_specs, win_w, win_h);
     let front_areas: Vec<TextArea> = front_specs
         .iter()
@@ -146,6 +148,62 @@ pub fn redraw(
     gpu.queue.present(frame);
 
     text.atlas.trim();
+}
+
+/// 상단 키워드 바 — 지금은 레이아웃 확인용 더미.
+/// Phase 2에서 top3(실측 빈도) + 2(임베딩 추론)로 교체 예정.
+fn build_top_bar(
+    text: &mut TextEngine,
+    buffers: &mut Vec<GlyphonBuffer>,
+    area_specs: &mut Vec<(usize, f32, f32, TextBounds)>,
+    win_w: f32,
+) {
+    let bounds = TextBounds { left: 0, top: 0, right: win_w as i32, bottom: TOP_BAR_HEIGHT as i32 };
+
+    let top3 = ["오늘", "코드", "커피"];
+    let inferred = ["몰입", "새벽"];
+
+    let mut parts: Vec<&str> = Vec::new();
+    let mut attrs_list: Vec<Attrs> = Vec::new();
+
+    for (i, w) in top3.iter().enumerate() {
+        if i > 0 {
+            parts.push("  ");
+            attrs_list.push(Attrs::new());
+        }
+        parts.push(w);
+        attrs_list.push(word_attrs(0.8)); // 실측 top3: 밝게
+    }
+
+    parts.push("   ·   ");
+    attrs_list.push(Attrs::new().family(Family::SansSerif).color(GlyphonColor::rgb(90, 90, 100)));
+
+    for (i, w) in inferred.iter().enumerate() {
+        if i > 0 {
+            parts.push("  ");
+            attrs_list.push(Attrs::new());
+        }
+        parts.push(w);
+        attrs_list.push(
+            Attrs::new().family(Family::SansSerif).color(GlyphonColor::rgb(140, 140, 150)),
+        ); // 추론 2개: top3보다 어둡게 구분
+    }
+
+    let metrics = Metrics::new(BASE_FONT_SIZE, BASE_FONT_SIZE * 1.35);
+    let mut buffer = GlyphonBuffer::new(&mut text.font_system, metrics);
+    {
+        let mut buf = buffer.borrow_with(&mut text.font_system);
+        buf.set_wrap(Wrap::None);
+        buf.set_size(Some(win_w - SIDE_MARGIN * 2.0), Some(TOP_BAR_HEIGHT));
+        let spans: Vec<(&str, Attrs)> = parts.into_iter().zip(attrs_list.into_iter()).collect();
+        buf.set_rich_text(spans, &Attrs::new(), Shaping::Advanced, None);
+        buf.shape_until_scroll(false); // set_rich_text는 셰이핑을 자동으로 안 해줌 — 명시적으로 필요
+    }
+
+    let text_top = (TOP_BAR_HEIGHT - BASE_FONT_SIZE * 1.35) / 2.0;
+    let idx = buffers.len();
+    buffers.push(buffer);
+    area_specs.push((idx, SIDE_MARGIN, text_top, bounds));
 }
 
 fn build_input_area(
