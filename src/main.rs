@@ -1,3 +1,4 @@
+mod db;
 mod embed;
 mod gpu;
 mod quad;
@@ -5,7 +6,7 @@ mod render;
 mod state;
 mod text;
 
-use std::sync::mpsc::{Receiver, SyncSender};
+use std::sync::mpsc::{Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use winit::{
@@ -40,6 +41,7 @@ struct App {
     state: AppState,
     shared_committed: Arc<Mutex<Vec<(String, f32)>>>,
     wake_tx: SyncSender<()>,
+    new_items_tx: Sender<(String, i64)>,
     worker_results: Receiver<WorkerMsg>,
 }
 
@@ -47,6 +49,7 @@ impl App {
     fn new(
         shared_committed: Arc<Mutex<Vec<(String, f32)>>>,
         wake_tx: SyncSender<()>,
+        new_items_tx: Sender<(String, i64)>,
         worker_results: Receiver<WorkerMsg>,
     ) -> Self {
         Self {
@@ -57,14 +60,18 @@ impl App {
             state: AppState::new(),
             shared_committed,
             wake_tx,
+            new_items_tx,
             worker_results,
         }
     }
 
-    /// 커밋 시점에 최신 스냅샷을 워커랑 공유하고, "재계산해줘" 신호를 보냄.
-    /// 채널이 이미 차있으면(워커가 아직 이전 신호 처리 전) 그냥 무시 — 워커는 항상
-    /// 최신 스냅샷을 읽으니까 신호가 중복될 필요가 없음.
-    fn notify_worker(&self) {
+    /// 커밋 시점에 최신 스냅샷을 워커랑 공유하고, 새로 커밋된 인스턴스들은 DB 기록용으로
+    /// 따로 보낸 다음, "재계산해줘" 신호를 보냄.
+    fn notify_worker(&self, new_words: &[String]) {
+        let now = chrono::Utc::now().timestamp();
+        for w in new_words {
+            let _ = self.new_items_tx.send((w.clone(), now));
+        }
         {
             let mut guard = self.shared_committed.lock().expect("committed 뮤텍스 poison");
             *guard = self.state.committed_words.clone();
@@ -133,8 +140,8 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 match event.logical_key {
                     Key::Named(NamedKey::Enter) => {
-                        self.state.on_enter();
-                        self.notify_worker();
+                        let new_words = self.state.on_enter();
+                        self.notify_worker(&new_words);
                     }
                     Key::Named(NamedKey::Space) => self.state.on_space(),
                     Key::Named(NamedKey::Backspace) => self.state.on_backspace(),
@@ -175,17 +182,21 @@ impl ApplicationHandler<UserEvent> for App {
         }
     }
 
-fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: UserEvent) {
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: UserEvent) {
         let mut dirty = false;
         while let Ok(msg) = self.worker_results.try_recv() {
             match msg {
+                WorkerMsg::Restored { committed_words } => {
+                    self.state.committed_words = committed_words;
+                }
                 WorkerMsg::ModelReady => {
                     eprintln!("[embed] 모델 로드 완료");
                 }
                 WorkerMsg::ModelLoadFailed(err) => {
                     eprintln!("[embed] 모델 로드 실패: {err}");
                 }
-                WorkerMsg::Recomputed { heat, top_bar } => {
+                WorkerMsg::Recomputed { heat, removed, top_bar } => {
+                    self.state.committed_words.retain(|(w, _)| !removed.contains(w));
                     for (word, h) in self.state.committed_words.iter_mut() {
                         if let Some(new_heat) = heat.get(word) {
                             *h = *new_heat;
@@ -227,8 +238,8 @@ fn main() {
     event_loop.set_control_flow(ControlFlow::Wait);
 
     let proxy = event_loop.create_proxy();
-    let (shared_committed, wake_tx, worker_results) = embed::worker::spawn(proxy);
+    let (shared_committed, wake_tx, new_items_tx, worker_results) = embed::worker::spawn(proxy);
 
-    let mut app = App::new(shared_committed, wake_tx, worker_results);
+    let mut app = App::new(shared_committed, wake_tx, new_items_tx, worker_results);
     event_loop.run_app(&mut app).expect("이벤트 루프 실패");
 }

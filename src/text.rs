@@ -44,13 +44,6 @@ impl TextEngine {
     }
 }
 
-/// count: 이 아이템과 코사인 유사도가 임계값(worker.rs의 SIMILARITY_THRESHOLD) 이상인
-/// 커밋 아이템 개수 (자기 자신과의 유사도는 항상 1.0이라 자기 자신 포함, 최소 1).
-pub fn heat_from_count(count: u32) -> f32 {
-    // 상한선 없음, 증가폭 0.01: 비슷한 아이템이 쌓일수록 계속 뜨거워지는 쪽으로.
-    ((count as f32) - 1.0).max(0.0) * 0.01
-}
-
 /// heat은 이제 글자 크기에 관여하지 않음(줄높이가 늘 일정하도록) — 굵기와 밝기로만 표현.
 pub fn word_attrs(heat: f32) -> Attrs<'static> {
     let brightness = (140.0 + (255.0 - 140.0) * heat).clamp(0.0, 255.0) as u8;

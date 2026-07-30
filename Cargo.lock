@@ -5091,6 +5091,7 @@ dependencies = [
  "candle-nn",
  "candle-transformers",
  "chrono",
+ "dirs",
  "global-hotkey",
  "glyphon",
  "hf-hub",

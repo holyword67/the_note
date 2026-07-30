@@ -37,14 +37,15 @@ impl AppState {
         self.input_buffer.push(' ');
     }
 
-    pub fn on_enter(&mut self) {
-        let new_words: Vec<(String, f32)> =
-            self.input_buffer.split_whitespace().map(|w| (w.to_string(), 0.0)).collect();
+    /// 새로 커밋된 단어들을 반환 — 호출자(main.rs)가 워커한테 넘겨서
+    /// DB에 개별 인스턴스로 기록하게 함(committed_items 테이블).
+    pub fn on_enter(&mut self) -> Vec<String> {
+        let new_words: Vec<String> =
+            self.input_buffer.split_whitespace().map(|w| w.to_string()).collect();
 
-        self.committed_words.extend(new_words);
+        self.committed_words.extend(new_words.iter().cloned().map(|w| (w, 0.0)));
         self.input_buffer.clear();
-        // heat 계산은 이제 여기서 안 함 — 워커 스레드가 비동기로 계산해서
-        // WorkerMsg::Recomputed로 돌려주면 main.rs의 user_event에서 반영됨.
+        new_words
     }
 
     pub fn on_backspace(&mut self) {
