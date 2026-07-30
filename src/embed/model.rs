@@ -15,11 +15,15 @@ use super::download::ModelFiles;
 /// 주의사항 (둘 다 실측으로 확인된 이슈, 우회 코드 있음):
 /// 1. 체크포인트가 AutoModel(base 클래스)로 저장돼서 텐서 이름이 "model." 접두어 없음 →
 ///    로드 시점에 모든 텐서 키 앞에 "model."을 직접 붙여서 우회.
-/// 2. qwen3::Model은 내부 KV 캐시가 있고 clear_kv_cache()가 crate-private이라 외부에서
-///    리셋 불가 → embed_tokens() 호출마다 Model을 새로 만들어서 캐시 오염을 원천 차단.
+/// 2. qwen3::Model은 내부 KV 캐시가 있고 clear_kv_cache()가 module-private이라 외부에서
+///    직접 리셋 불가 → 대신 "forward()를 한 번도 안 거친 깨끗한 템플릿"을 로드 시 1회만
+///    만들어두고, embed_tokens_pooled() 호출마다 그걸 clone()해서 씀(Tensor가 Arc 기반이라
+///    가중치 재복사 없음 + Qwen3RotaryEmbedding의 sin/cos 테이블 재계산도 회피됨 — candle
+///    소스로 실측 확인함, Model::new()를 매번 부르면 이 테이블을 매번 처음부터 다시 계산).
 pub struct Qwen3Embedder {
-    config: Config,
-    vb: VarBuilder<'static>,
+    /// forward()를 절대 안 부르는 깨끗한 템플릿. embed_tokens_pooled()마다 이걸 clone()해서
+    /// 쓰고 버림 — 이러면 KV캐시가 항상 비어있는 상태로 시작하는 게 보장됨.
+    template_model: Model,
     device: Device,
     /// (vocab_size, hidden_size) raw 임베딩 행렬, F32. VocabPool 빌드 + raw_word_vector용.
     embed_tokens: Tensor,
@@ -49,7 +53,10 @@ impl Qwen3Embedder {
 
         let vb = VarBuilder::from_tensors(prefixed, dtype, device);
 
-        Ok(Self { config, vb, device: device.clone(), embed_tokens })
+        // 템플릿은 여기서 딱 한 번만 생성 — 이 인스턴스에는 절대 forward()를 부르지 않음.
+        let template_model = Model::new(&config, vb)?;
+
+        Ok(Self { template_model, device: device.clone(), embed_tokens })
     }
 
     /// vocab 후보 풀 빌드용 + raw 단어 벡터 계산용 원본 임베딩 행렬 접근자.
@@ -88,7 +95,9 @@ impl Qwen3Embedder {
         let seq_len = token_ids.len();
         anyhow::ensure!(seq_len > 0, "빈 토큰 시퀀스는 임베딩할 수 없음");
 
-        let mut model = Model::new(&self.config, self.vb.clone())?;
+        // 템플릿은 forward()를 한 번도 안 거쳤으니 KV캐시가 항상 비어있음 → clone()만으로
+        // Model::new() 재호출(rotary sin/cos 테이블 재계산 포함) 없이 안전하게 재사용 가능.
+        let mut model = self.template_model.clone();
 
         let input = Tensor::new(token_ids, &self.device)?.unsqueeze(0)?; // (1, seq_len)
         let hidden = model.forward(&input, 0)?; // (1, seq_len, hidden_size)
