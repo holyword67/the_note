@@ -21,6 +21,8 @@ use state::AppState;
 use text::TextEngine;
 
 const CURSOR_BLINK: Duration = Duration::from_millis(500);
+const WINDOW_W: f64 = 320.0;
+const WINDOW_H: f64 = 360.0;
 
 struct App {
     window: Option<Arc<Window>>,
@@ -51,8 +53,8 @@ impl ApplicationHandler for App {
         }
 
         // 창 크기 정의
-        let win_width = 320.0;
-        let win_height = 360.0;
+        let win_width = WINDOW_W;
+        let win_height = WINDOW_H;
         let logical_size = winit::dpi::LogicalSize::new(win_width, win_height);
 
         let mut attrs = WindowAttributes::default()

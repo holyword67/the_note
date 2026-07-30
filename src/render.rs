@@ -8,8 +8,8 @@ use crate::state::AppState;
 use crate::text::{font_size_from_heat, word_attrs, TextEngine, BASE_FONT_SIZE};
 
 const LINE_GAP: f32 = 8.0;
-const INPUT_BOX_WIDTH: f32 = 320.0;
-const INPUT_BOX_HEIGHT: f32 = 44.0;
+const INPUT_BOX_WIDTH: f32 = (crate::WINDOW_W * 0.6) as f32;
+const INPUT_BOX_HEIGHT: f32 = (crate::WINDOW_H / 36.0) as f32;
 const INPUT_BOX_PADDING: f32 = 10.0;
 const BOTTOM_MARGIN: f32 = 16.0;
 const SIDE_MARGIN: f32 = 16.0;
